@@ -466,3 +466,36 @@ async def test_smart_detect_settings_wire_lines_and_loiter(tmp_path: Path):
         assert [z.zone_id for z in cam.tracker.loiter_zones] == [1]
     finally:
         await svc._stop_camera_pipelines(cam)
+
+
+def test_smart_detect_settings_protect_74_zone_object_types(tmp_path: Path):
+    # Protect 7.4.114 AI Port payload: no objectTypes, enableSmartDetect holds only recognition
+    # features, the object types the user enabled are only in the zones.
+    svc = _svc(tmp_path)
+    cam = PairedCameraState(device_id="CAM1", stream_url="rtsp://127.0.0.1/s1")
+    cam.tracker = _tracker()
+    svc._cameras["CAM1"] = cam
+    full = [0, 0, 1000, 0, 1000, 1000, 0, 1000]
+
+    svc._handle_smart_detect_settings(
+        {
+            "deviceID": "CAM1",
+            "enableSmartDetect": ["face"],
+            "zones": {"1": {"coord": full, "objectTypes": ["face", "person", "vehicle"]}},
+            "lines": {},
+            "loiterZones": {"3": {"coord": full, "objectTypes": ["person", "animal"]}},
+        }
+    )
+    expected = {"person", "vehicle", "animal"} | ({"face"} if svc.native_faces_enabled else set())
+    assert cam.enabled_types == expected
+    assert {"person", "vehicle", "animal"} <= cam.tracker.allowed_types
+
+    # Explicit objectTypes still win over zone types
+    svc._handle_smart_detect_settings(
+        {"deviceID": "CAM1", "objectTypes": ["person"], "zones": {"1": {"coord": full, "objectTypes": ["vehicle"]}}}
+    )
+    assert cam.enabled_types == {"person"}
+
+    # A partial update without enableSmartDetect or objectTypes keeps the enabled types
+    svc._handle_smart_detect_settings({"deviceID": "CAM1", "isLprCamera": 0})
+    assert cam.enabled_types == {"person"}

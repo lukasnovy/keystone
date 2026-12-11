@@ -414,6 +414,29 @@ SMART_DETECT_TYPES = frozenset({"person", "vehicle", "animal", "package"})
 SMART_DETECT_OBJECT_TYPES = frozenset(AIPORT_OBJECT_TYPES)
 
 
+def _enabled_smart_detect_types(payload: dict[str, Any]) -> list[Any] | None:
+    """Object types from a ChangeSmartDetectSettings payload without ``objectTypes``.
+
+    Protect 7.4 sends no top-level ``objectTypes`` to an AI Port. ``enableSmartDetect`` then
+    lists only camera-wide recognition features (such as ``["face"]``); person, vehicle and the
+    other object types the user turned on are only in the zone, line and loiter zone settings.
+    Returns ``None`` when the payload has no ``enableSmartDetect`` list (a partial update).
+    """
+    types = payload.get("enableSmartDetect")
+    if not isinstance(types, list):
+        return None
+    types = list(types)
+    for key in ("zones", "lines", "loiterZones"):
+        areas = payload.get(key)
+        if not isinstance(areas, dict):
+            continue
+        for area in areas.values():
+            area_types = area.get("objectTypes") if isinstance(area, dict) else None
+            if isinstance(area_types, list):
+                types.extend(t for t in area_types if t not in types)
+    return types
+
+
 def person_face_regions(
     dets: list[Any], *, limit: int = 4
 ) -> list[tuple[float, float, float, float]]:
@@ -2821,7 +2844,7 @@ class AiPortService:
         if cam is not None:
             obj_types = payload.get("objectTypes")
             if obj_types is None:
-                obj_types = payload.get("enableSmartDetect")
+                obj_types = _enabled_smart_detect_types(payload)
             if isinstance(obj_types, list):
                 supported = (
                     SMART_DETECT_OBJECT_TYPES | {"face"}
